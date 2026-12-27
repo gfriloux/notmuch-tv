@@ -194,12 +194,25 @@ mails() {
       | map(gsub("[\\t\\n\\r]"; " ") | clean) | join("\t")'
 }
 
+# valid_thread_id <id>: dies (exit 2) unless <id> looks like a notmuch thread
+# id (hex digits only). Everything that puts a thread id in a query or hands
+# it to a mail client goes through here.
+valid_thread_id() {
+  [[ "$1" =~ ^[0-9a-f]+$ ]] || die "invalid thread id '$1'"
+}
+
+# thread_id <id>: prints <id> once validated. For the cables' open actions.
+thread_id() {
+  valid_thread_id "$1"
+  printf '%s\n' "$1"
+}
+
 # show <thread-id>: the thread as readable text, newest message first, first
 # 500 lines. One jq pass renders everything; an HTML-only body comes out as a
 # "\001<base64>" line and goes through w3m here, once per such message. Once
 # 500 lines are out the rest of jq's output is drained unread (no w3m).
 show() {
-  [[ "$1" =~ ^[0-9a-f]+$ ]] || die "invalid thread id '$1'"
+  valid_thread_id "$1"
   local sep line html nl n=0
   sep=$(printf '─%.0s' {1..60})
   notmuch show --format=json --entire-thread=true --include-html "thread:$1" |
@@ -444,5 +457,6 @@ _run) run "${2:-}" | sanitise ;;
 _background) background "${2:-}" ;;
 mails) mails "${2:-}" ;;
 show) show "${2:-}" ;;
-*) die "usage: notmuch-tv menu | run <id> | preview <id> | mails unread|all | show <thread-id>" ;;
+thread-id) thread_id "${2:-}" ;;
+*) die "usage: notmuch-tv menu | run <id> | preview <id> | mails unread|all | show <thread-id> | thread-id <thread-id>" ;;
 esac

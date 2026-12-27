@@ -86,21 +86,33 @@
       actions.open = action;
     };
 
+  # television pastes the entry into the command as raw text, before bash
+  # parses it. A quoted here-document takes that text literally whatever it
+  # holds (an entry is one line, so it cannot close the here-document), then
+  # notmuch-tv applies the check `show` uses. The mail client only ever sees
+  # $t, a validated id.
+  threadId = ''
+    IFS= read -r t <<'NOTMUCH_TV_THREAD_ID'
+    ${id}
+    NOTMUCH_TV_THREAD_ID
+    t=$(${ntv} thread-id "$t") || exit 2
+  '';
+
   # The account name travels in the env table and is quoted at runtime, so no
   # user data is interpolated into the shell text. The single quotes are for
   # aerc's own command parser, which would otherwise split a name on spaces.
   aercAction = let
     setAccount = "a=; [ -n \"$NOTMUCH_TV_AERC_ACCOUNT\" ] && a=\"-a '$NOTMUCH_TV_AERC_ACCOUNT' \"; ";
-    runAerc = "${binary aerc "aerc"} \":query $a-n notmuch-tv thread:${id}\"";
+    runAerc = "${binary aerc "aerc"} \":query $a-n notmuch-tv thread:$t\"";
   in
-    specWith (lib.optionalAttrs (aercAccount != null) {NOTMUCH_TV_AERC_ACCOUNT = aercAccount;}) (setAccount + runAerc)
+    specWith (lib.optionalAttrs (aercAccount != null) {NOTMUCH_TV_AERC_ACCOUNT = aercAccount;}) (threadId + setAccount + runAerc)
     // {
       description = "Open the thread in aerc";
       mode = "fork";
     };
 
   alotAction =
-    spec "${binary alot "alot"} ${lib.optionalString (notmuchConfig != null) "-n ${q notmuchConfig} "}search thread:${id}"
+    spec "${threadId}${binary alot "alot"} ${lib.optionalString (notmuchConfig != null) "-n ${q notmuchConfig} "}search \"thread:$t\""
     // {
       description = "Open the thread in alot";
       mode = "execute";
