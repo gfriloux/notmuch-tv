@@ -53,6 +53,20 @@
     aercAccount = oddAccount;
   });
 
+  # Mail client stand-ins for the thread id checks: they leave a marker and
+  # print their argv. The real aerc and alot are never started.
+  stubClient = name:
+    pkgs.writeShellScriptBin name ''
+      : >"$HOME/client-called"
+      printf '%s\n' "$@"
+    '';
+  stubDir = dirOf "cables-stub" (mkCables {
+    inherit pkgs;
+    notmuch-tv = tv;
+    aerc = stubClient "aerc";
+    alot = stubClient "alot";
+  });
+
   bare = mkCables {
     inherit pkgs;
     notmuch-tv = tv;
@@ -134,8 +148,41 @@ in
       assert_line $out_ "Subject: Lunch"
     done
     # The account reaches aerc as one intact argument, whatever characters it holds.
-    run_cable ${oddDir}/notmuch-aerc.toml actions.open T1 >$out_
-    expect "$(cat $out_)" ${pkgs.lib.escapeShellArg '':query -a 'Work "Mail" $x `y`' -n notmuch-tv thread:T1''} "odd account name"
+    run_cable ${oddDir}/notmuch-aerc.toml actions.open 00a1 >$out_
+    expect "$(cat $out_)" ${pkgs.lib.escapeShellArg '':query -a 'Work "Mail" $x `y`' -n notmuch-tv thread:00a1''} "odd account name"
+
+    # Open actions: a well-formed thread id reaches the mail client unchanged.
+    run_cable ${stubDir}/notmuch-aerc.toml actions.open 00a1 >$out_
+    expect "$(cat $out_)" ":query -n notmuch-tv thread:00a1" "aerc open"
+    run_cable ${stubDir}/notmuch-alot.toml actions.open 00a1 >$out_
+    expect "$(cat $out_)" "$(printf 'search\nthread:00a1')" "alot open"
+    rm -f $TMPDIR/client-called
+
+    # Anything else is refused like `show` refuses it: exit 2, the mail client
+    # is not started and nothing in the id is run by the shell.
+    while IFS= read -r bad; do
+      for c in aerc alot; do
+        rc=0
+        run_cable ${stubDir}/notmuch-$c.toml actions.open "$bad" >$out_ 2>$TMPDIR/err || rc=$?
+        [ "$rc" = 2 ] || { echo "$c open: exit $rc for thread id '$bad', expected 2" >&2; cat $out_ $TMPDIR/err >&2; exit 1; }
+        grep -q 'invalid thread id' $TMPDIR/err || { echo "$c open: no error for thread id '$bad'" >&2; cat $TMPDIR/err >&2; exit 1; }
+        if [ -e $TMPDIR/client-called ]; then echo "$c started with thread id '$bad'" >&2; cat $out_ >&2; exit 1; fi
+        if [ -e $TMPDIR/pwned ]; then echo "$c open ran code from thread id '$bad'" >&2; exit 1; fi
+      done
+    done <<'BAD'
+    00a1;touch $HOME/pwned
+    00a1 or tag:inbox
+    00a1"; touch $HOME/pwned; "
+    00a1'; touch $HOME/pwned; '
+    -00a1
+    --help
+    $(touch $HOME/pwned)
+    `touch $HOME/pwned`
+    00A1
+    BAD
+    rc=0
+    run_cable ${stubDir}/notmuch-aerc.toml actions.open "" >$out_ 2>/dev/null || rc=$?
+    [ "$rc" = 2 ] && [ ! -e $TMPDIR/client-called ] || { echo "aerc open accepted an empty thread id" >&2; exit 1; }
     run_cable ${fullDir}/notmuch-menu.toml source x >$out_
     cmp $out_ $TMPDIR/want-menu
     run_cable ${fullDir}/notmuch-menu.toml preview per-year >$out_
