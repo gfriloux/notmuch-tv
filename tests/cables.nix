@@ -183,10 +183,46 @@ in
     rc=0
     run_cable ${stubDir}/notmuch-aerc.toml actions.open "" >$out_ 2>/dev/null || rc=$?
     [ "$rc" = 2 ] && [ ! -e $TMPDIR/client-called ] || { echo "aerc open accepted an empty thread id" >&2; exit 1; }
+
+    # Previews and the menu action take the entry the same way. An entry with a
+    # single quote, or anything else a shell would act on, is refused by
+    # notmuch-tv (exit 2) and nothing in it is run. The payloads use a builtin:
+    # these commands run without PATH.
+    while IFS= read -r bad; do
+      for c in aerc alot mails; do
+        rc=0
+        run_cable ${fullDir}/notmuch-$c.toml preview "$bad" >$out_ 2>$TMPDIR/err || rc=$?
+        if [ -e $TMPDIR/pwned ]; then echo "$c preview ran code from entry '$bad'" >&2; exit 1; fi
+        [ "$rc" = 2 ] || { echo "$c preview: exit $rc for entry '$bad', expected 2" >&2; cat $out_ $TMPDIR/err >&2; exit 1; }
+        grep -q 'invalid thread id' $TMPDIR/err || { echo "$c preview: no error for entry '$bad'" >&2; cat $TMPDIR/err >&2; exit 1; }
+      done
+      rc=0
+      run_cable ${fullDir}/notmuch-menu.toml preview "$bad" >$out_ 2>$TMPDIR/err || rc=$?
+      if [ -e $TMPDIR/pwned ]; then echo "menu preview ran code from entry '$bad'" >&2; exit 1; fi
+      [ "$rc" = 2 ] || { echo "menu preview: exit $rc for entry '$bad', expected 2" >&2; cat $out_ $TMPDIR/err >&2; exit 1; }
+      grep -q 'unknown entry' $TMPDIR/err || { echo "menu preview: no error for entry '$bad'" >&2; cat $TMPDIR/err >&2; exit 1; }
+      # The run action ends in a pager, whose status is the pipeline's.
+      run_cable ${fullDir}/notmuch-menu.toml actions.run "$bad" >$out_ 2>$TMPDIR/err || true
+      if [ -e $TMPDIR/pwned ]; then echo "menu run ran code from entry '$bad'" >&2; exit 1; fi
+      grep -q 'unknown entry' $TMPDIR/err || { echo "menu run: no error for entry '$bad'" >&2; cat $out_ $TMPDIR/err >&2; exit 1; }
+      [ ! -s $out_ ] || { echo "menu run printed something for entry '$bad'" >&2; cat $out_ >&2; exit 1; }
+    done <<'BAD'
+    per-year'; : >$HOME/pwned; '
+    00a1'; : >$HOME/pwned; '
+    it's
+    '
+    per-year"; : >$HOME/pwned; "
+    $(: >$HOME/pwned)
+    `: >$HOME/pwned`
+    NOTMUCH_TV_ENTRY
+    BAD
+
     run_cable ${fullDir}/notmuch-menu.toml source x >$out_
     cmp $out_ $TMPDIR/want-menu
     run_cable ${fullDir}/notmuch-menu.toml preview per-year >$out_
     [ -s $out_ ]
+    run_cable ${fullDir}/notmuch-menu.toml actions.run per-year >$TMPDIR/o2
+    cmp $out_ $TMPDIR/o2
 
     touch $out
   ''

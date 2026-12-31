@@ -36,6 +36,17 @@
     then name
     else q "${pkg}/bin/${name}";
 
+  # television pastes the entry into the command as raw text, before bash
+  # parses it. A quoted here-document takes that text literally whatever it
+  # holds and leaves it in $e (an entry is one line; one equal to the
+  # delimiter leaves $e empty, which notmuch-tv refuses). Single quotes around the placeholder would not: a quote in
+  # the entry ends them. notmuch-tv then checks "$e" before using it.
+  entry = ''
+    IFS= read -r e <<'NOTMUCH_TV_ENTRY'
+    ${id}
+    NOTMUCH_TV_ENTRY
+  '';
+
   menu = {
     metadata = {
       name = "notmuch-menu";
@@ -50,10 +61,10 @@
       };
     # tv kills preview jobs after 3 s; `preview` computes in the background and
     # caches. tv's own per-entry cache would pin the "Computing…" placeholder.
-    preview = spec "${ntv} preview '${id}'" // {cached = false;};
+    preview = spec "${entry}${ntv} preview \"$e\"" // {cached = false;};
     keybindings.enter = "actions:run";
     actions.run =
-      spec "${ntv} run '${id}' | ${less} -R"
+      spec "${entry}${ntv} run \"$e\" | ${less} -R"
       // {
         description = "Open the full output in a pager";
         mode = "fork";
@@ -79,23 +90,16 @@
           output = id;
           no_sort = true;
         };
-      preview = spec "${ntv} show '${id}'";
+      preview = spec "${entry}${ntv} show \"$e\"";
     }
     // lib.optionalAttrs (action != null) {
       keybindings.enter = "actions:open";
       actions.open = action;
     };
 
-  # television pastes the entry into the command as raw text, before bash
-  # parses it. A quoted here-document takes that text literally whatever it
-  # holds (an entry is one line, so it cannot close the here-document), then
-  # notmuch-tv applies the check `show` uses. The mail client only ever sees
-  # $t, a validated id.
-  threadId = ''
-    IFS= read -r t <<'NOTMUCH_TV_THREAD_ID'
-    ${id}
-    NOTMUCH_TV_THREAD_ID
-    t=$(${ntv} thread-id "$t") || exit 2
+  # The mail client only ever sees $t, an id that passed the check `show` uses.
+  threadId = entry + ''
+    t=$(${ntv} thread-id "$e") || exit 2
   '';
 
   # The account name travels in the env table and is quoted at runtime, so no
