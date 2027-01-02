@@ -141,6 +141,23 @@ pkgs.runCommand "check-menu" {nativeBuildInputs = [tv pkgs.coreutils pkgs.notmuc
     notmuch new >/dev/null
   }
 
+  # attachments counts video parts of any subtype: `mimetype:video/*` has to
+  # match a real video part, and only that (the third mail says "video" in its
+  # subject and body, and has no video part).
+  # video_mail <id> <subtype> <filename>
+  video_mail() {
+    printf 'From: V <v@example.com>\nTo: me@example.com\nSubject: clip %s\nMessage-Id: <%s@example.com>\nDate: Mon, 01 Jan 2024 12:00:00 +0000\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="b"\n\n--b\nContent-Type: text/plain; charset=UTF-8\n\nClip attached.\n\n--b\nContent-Type: video/%s; name="%s"\nContent-Disposition: attachment; filename="%s"\nContent-Transfer-Encoding: base64\n\n%s\n\n--b--\n' \
+      "$1" "$1" "$2" "$3" "$3" "$(printf 'not a real video' | base64)"
+  }
+  video_mail mp4 mp4 clip.mp4 >$TMPDIR/video-mp4.eml
+  video_mail mkv x-matroska clip.mkv >$TMPDIR/video-mkv.eml
+  printf 'From: V <v@example.com>\nTo: me@example.com\nSubject: video\nMessage-Id: <novideo@example.com>\nDate: Mon, 01 Jan 2024 12:00:00 +0000\n\nA video/mp4 file, described but not attached.\n' >$TMPDIR/video-none.eml
+  tiny_db video $TMPDIR/video-mp4.eml $TMPDIR/video-mkv.eml $TMPDIR/video-none.eml
+  notmuch-tv run attachments >$out_
+  grep -qE '^video 2 [0-9.]+[KMG]?$' $out_ || { echo "attachments: expected 2 video files" >&2; cat $out_ >&2; exit 1; }
+  assert_line $out_ "pdf 0 0"
+  assert_line $out_ "zip 0 0"
+
   # per-year when the oldest mail is recent: notmuch's summary prints a
   # relative date then ("Today", "Yest.", "May 16"), so it must not be parsed.
   export NOTMUCH_TV_NOW=$(date -u +%Y-%m-%d)
